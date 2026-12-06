@@ -3,6 +3,11 @@ name: Build NEON VAULT APK
 on:
   push:
   workflow_dispatch:
+    inputs:
+      google_services_json:
+        description: 'Paste app/google-services.json (optional if GOOGLE_SERVICES_JSON secret is set)'
+        required: false
+        type: string
 
 jobs:
   build:
@@ -28,19 +33,25 @@ jobs:
 
       - name: Prepare google-services.json
         env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON: ${{ inputs.google_services_json || secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            CLEAN_INPUT=$(printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r')
+            if printf '%s' "$CLEAN_INPUT" | grep -q '^[[:space:]]*{'; then
+              printf '%s' "$CLEAN_INPUT" > app/google-services.json
+            else
+              printf '%s' "$CLEAN_INPUT" | base64 -d > app/google-services.json
+            fi
+            python3 -m json.tool app/google-services.json > /dev/null
           elif [ ! -f app/google-services.json ]; then
-            echo "::error::app/google-services.json is missing. Add GOOGLE_SERVICES_JSON in GitHub Settings -> Secrets and variables -> Actions."
+            echo "::error::app/google-services.json is missing. Add GOOGLE_SERVICES_JSON in Repository Settings -> Secrets and variables -> Actions."
             exit 1
           fi
 
       - name: Build Debug APK
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
