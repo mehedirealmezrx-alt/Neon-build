@@ -195,11 +195,131 @@ exports.verifyAndConfirmPhone = onCall(
   }
 );
 
-function verifyWebhookSecret(provided, expected) {
+function verifyWebhookSecret(req, expected) {
+  const provided = req.get("x-vault-webhook-secret") || req.query?.secret;
   if (!provided || !expected) return false;
   const a = Buffer.from(String(provided), "utf8");
   const b = Buffer.from(String(expected), "utf8");
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function normalizeE164Candidate(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  const digits = trimmed.replace(/[^0-9]/g, "");
+  if (digits.length < 7 || digits.length > 15) return trimmed;
+  return `+${digits}`;
+}
+
+async function resolvePhoneRoute(db, uidInput, phoneIdInput, ownerPhoneInput) {
+  let uid = String(uidInput || "").trim();
+  let phoneId = String(phoneIdInput || "").trim();
+  let ownerPhoneNumber = normalizeE164Candidate(ownerPhoneInput);
+
+  if (/^[a-zA-Z0-9_\-]+$/.test(uid) && /^[a-zA-Z0-9_\-]+$/.test(phoneId)) {
+    return { uid, phoneId, ownerPhoneNumber };
+  }
+  if (!/^\+[1-9][0-9]{6,14}$/.test(ownerPhoneNumber)) {
+    return null;
+  }
+
+  if (/^[a-zA-Z0-9_\-]+$/.test(uid)) {
+    const snap = await db
+      .collection("users")
+      .doc(uid)
+      .collection("phones")
+      .where("normalizedNumber", "==", ownerPhoneNumber)
+      .limit(1)
+      .get();
+    if (!snap.empty) {
+      return { uid, phoneId: snap.docs[0].id, ownerPhoneNumber };
+    }
+    return null;
+  }
+
+  try {
+    const cgSnap = await db
+      .collectionGroup("phones")
+      .where("normalizedNumber", "==", ownerPhoneNumber)
+      .limit(1)
+      .get();
+    if (!cgSnap.empty) {
+      const doc = cgSnap.docs[0];
+      const parentUser = doc.ref.parent.parent;
+      if (parentUser) {
+        return { uid: parentUser.id, phoneId: doc.id, ownerPhoneNumber };
+      }
+    }
+  } catch (err) {
+    // Fallback if COLLECTION_GROUP single-field index hasn't finished building yet
+    const usersSnap = await db.collection("users").select().get();
+    for (const userDoc of usersSnap.docs) {
+      const snap = await userDoc.ref
+        .collection("phones")
+        .where("normalizedNumber", "==", ownerPhoneNumber)
+        .limit(1)
+        .get();
+      if (!snap.empty) {
+        return { uid: userDoc.id, phoneId: snap.docs[0].id, ownerPhoneNumber };
+      }
+    }
+  }
+  return null;
+}
+
+async function resolveEmailRoute(db, uidInput, emailIdInput, accountEmailInput) {
+  const uid = String(uidInput || "").trim();
+  const emailId = String(emailIdInput || "").trim();
+  const emailAccountAddress = String(accountEmailInput || "").trim().toLowerCase();
+
+  if (/^[a-zA-Z0-9_\-]+$/.test(uid) && /^[a-zA-Z0-9_\-]+$/.test(emailId)) {
+    return { uid, emailId, emailAccountAddress };
+  }
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailAccountAddress)) {
+    return null;
+  }
+
+  if (/^[a-zA-Z0-9_\-]+$/.test(uid)) {
+    const snap = await db
+      .collection("users")
+      .doc(uid)
+      .collection("emails")
+      .where("emailAddress", "==", emailAccountAddress)
+      .limit(1)
+      .get();
+    if (!snap.empty) {
+      return { uid, emailId: snap.docs[0].id, emailAccountAddress };
+    }
+    return null;
+  }
+
+  try {
+    const cgSnap = await db
+      .collectionGroup("emails")
+      .where("emailAddress", "==", emailAccountAddress)
+      .limit(1)
+      .get();
+    if (!cgSnap.empty) {
+      const doc = cgSnap.docs[0];
+      const parentUser = doc.ref.parent.parent;
+      if (parentUser) {
+        return { uid: parentUser.id, emailId: doc.id, emailAccountAddress };
+      }
+    }
+  } catch (err) {
+    const usersSnap = await db.collection("users").select().get();
+    for (const userDoc of usersSnap.docs) {
+      const snap = await userDoc.ref
+        .collection("emails")
+        .where("emailAddress", "==", emailAccountAddress)
+        .limit(1)
+        .get();
+      if (!snap.empty) {
+        return { uid: userDoc.id, emailId: snap.docs[0].id, emailAccountAddress };
+      }
+    }
+  }
+  return null;
 }
 
 /**
@@ -341,38 +461,37 @@ exports.receiveVaultEmailWebhook = onRequest(
       res.status(405).json({ error: "Method not allowed" });
       return;
     }
-    if (!verifyWebhookSecret(req.get("x-vault-webhook-secret"), INBOUND_WEBHOOK_SECRET.value())) {
+    if (!verifyWebhookSecret(req, INBOUND_WEBHOOK_SECRET.value())) {
       res.status(401).json({ error: "Unauthorized webhook signature" });
       return;
     }
 
     const payload = req.body || {};
-    const uid = String(payload.uid || "").trim();
-    const emailId = String(payload.emailId || "").trim();
-    const emailAccountAddress = String(payload.emailAccountAddress || "").trim().toLowerCase();
-    const peerAddress = String(payload.peerAddress || "").trim().toLowerCase();
-    const subject = String(payload.subject || "(No Subject)").trim().slice(0, 200);
-    const body = String(payload.body || "").trim().slice(0, 20000);
-    const databaseId = String(payload.databaseId || DEFAULT_DATABASE_ID);
+    const emailAccountInput = payload.emailAccountAddress || payload.to || payload.To || "";
+    const peerAddress = String(payload.peerAddress || payload.from || payload.From || "").trim().toLowerCase();
+    const subject = String(payload.subject || payload.Subject || "(No Subject)").trim().slice(0, 200);
+    const body = String(payload.body || payload.text || payload.TextBody || "").trim().slice(0, 20000);
+    const databaseId = String(payload.databaseId || req.query?.databaseId || DEFAULT_DATABASE_ID);
 
-    if (
-      !/^[a-zA-Z0-9_\-]+$/.test(uid) ||
-      !/^[a-zA-Z0-9_\-]+$/.test(emailId) ||
-      !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(peerAddress) ||
-      !body
-    ) {
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(peerAddress) || !body) {
       res.status(400).json({ error: "Invalid inbound email payload" });
       return;
     }
 
     const db = getDb(databaseId);
-    const col = db.collection("users").doc(uid).collection("emails").doc(emailId).collection("messages");
+    const route = await resolveEmailRoute(db, payload.uid, payload.emailId, emailAccountInput);
+    if (!route) {
+      res.status(404).json({ error: "No saved vault email inbox matched recipient" });
+      return;
+    }
+
+    const col = db.collection("users").doc(route.uid).collection("emails").doc(route.emailId).collection("messages");
     const docRef = col.doc();
     const now = FieldValue.serverTimestamp();
 
     await docRef.set({
       messageId: docRef.id,
-      emailAccountAddress,
+      emailAccountAddress: route.emailAccountAddress,
       peerAddress,
       subject,
       body,
@@ -385,13 +504,13 @@ exports.receiveVaultEmailWebhook = onRequest(
       updatedAt: now,
     });
 
-    res.status(200).json({ saved: true, messageId: docRef.id });
+    res.status(200).json({ saved: true, messageId: docRef.id, emailId: route.emailId });
   }
 );
 
 /**
- * Inbound Phone/SMS Webhook (e.g. Twilio / Vonage forwarding gateway)
- * Persists incoming messages permanently into users/{uid}/phones/{phoneId}/messages.
+ * Inbound Phone/SMS Webhook (e.g. Twilio / Vonage / automated gateway forwarding)
+ * Supports standard To/From/Body payloads and automatically resolves saved vault numbers in <1s.
  */
 exports.receiveVaultSmsWebhook = onRequest(
   { secrets: [INBOUND_WEBHOOK_SECRET] },
@@ -400,37 +519,36 @@ exports.receiveVaultSmsWebhook = onRequest(
       res.status(405).json({ error: "Method not allowed" });
       return;
     }
-    if (!verifyWebhookSecret(req.get("x-vault-webhook-secret"), INBOUND_WEBHOOK_SECRET.value())) {
+    if (!verifyWebhookSecret(req, INBOUND_WEBHOOK_SECRET.value())) {
       res.status(401).json({ error: "Unauthorized webhook signature" });
       return;
     }
 
     const payload = req.body || {};
-    const uid = String(payload.uid || "").trim();
-    const phoneId = String(payload.phoneId || "").trim();
-    const ownerPhoneNumber = String(payload.ownerPhoneNumber || "").trim();
-    const peerNumber = String(payload.peerNumber || "").trim().slice(0, 24);
-    const body = String(payload.body || "").trim().slice(0, 2000);
-    const databaseId = String(payload.databaseId || DEFAULT_DATABASE_ID);
+    const ownerPhoneInput = payload.ownerPhoneNumber || payload.to || payload.To || "";
+    const peerNumber = String(payload.peerNumber || payload.from || payload.From || "").trim().slice(0, 24);
+    const body = String(payload.body || payload.Body || payload.text || payload.message || "").trim().slice(0, 2000);
+    const databaseId = String(payload.databaseId || req.query?.databaseId || DEFAULT_DATABASE_ID);
 
-    if (
-      !/^[a-zA-Z0-9_\-]+$/.test(uid) ||
-      !/^[a-zA-Z0-9_\-]+$/.test(phoneId) ||
-      peerNumber.length < 4 ||
-      !body
-    ) {
+    if (peerNumber.length < 4 || !body) {
       res.status(400).json({ error: "Invalid inbound SMS payload" });
       return;
     }
 
     const db = getDb(databaseId);
-    const col = db.collection("users").doc(uid).collection("phones").doc(phoneId).collection("messages");
+    const route = await resolvePhoneRoute(db, payload.uid, payload.phoneId, ownerPhoneInput);
+    if (!route) {
+      res.status(404).json({ error: "No saved vault phone number matched destination" });
+      return;
+    }
+
+    const col = db.collection("users").doc(route.uid).collection("phones").doc(route.phoneId).collection("messages");
     const docRef = col.doc();
     const now = FieldValue.serverTimestamp();
 
     await docRef.set({
       messageId: docRef.id,
-      ownerPhoneNumber,
+      ownerPhoneNumber: route.ownerPhoneNumber,
       peerNumber,
       body,
       direction: "INBOUND",
@@ -442,6 +560,6 @@ exports.receiveVaultSmsWebhook = onRequest(
       updatedAt: now,
     });
 
-    res.status(200).json({ saved: true, messageId: docRef.id });
+    res.status(200).json({ saved: true, messageId: docRef.id, phoneId: route.phoneId });
   }
 );

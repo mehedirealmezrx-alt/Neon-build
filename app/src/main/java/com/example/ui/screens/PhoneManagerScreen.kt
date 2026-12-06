@@ -44,10 +44,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -529,7 +532,7 @@ private fun AddPhoneDialog(
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, maxLines = 2)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = verifyNow, onCheckedChange = { verifyNow = it })
-                    Text("Send Firebase OTP verification right away", style = MaterialTheme.typography.bodyMedium)
+                    Text("Send 1-min Firebase OTP verification right away", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         },
@@ -625,6 +628,23 @@ private fun OtpVerificationDialog(
     onDismiss: () -> Unit
 ) {
     var otpCode by remember { mutableStateOf("") }
+    var nowMillis by remember(session.verificationId, session.expiresAtMillis, session.resendAvailableAtMillis) {
+        mutableLongStateOf(System.currentTimeMillis())
+    }
+
+    LaunchedEffect(session.verificationId, session.expiresAtMillis, session.resendAvailableAtMillis) {
+        while (session.expiresAtMillis > 0L || session.resendAvailableAtMillis > 0L) {
+            nowMillis = System.currentTimeMillis()
+            if (nowMillis >= maxOf(session.expiresAtMillis, session.resendAvailableAtMillis)) {
+                break
+            }
+            delay(1_000L)
+        }
+    }
+
+    val remainingExpireSec = ((session.expiresAtMillis - nowMillis) / 1000L).coerceAtLeast(0L)
+    val remainingResendSec = (((session.resendAvailableAtMillis - nowMillis) + 999L) / 1000L).coerceAtLeast(0L)
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Verify ${session.phone.maskedNumber}") },
@@ -632,6 +652,24 @@ private fun OtpVerificationDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 session.infoMessage?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = NeonCyan) }
                 session.errorMessage?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = NeonCrimson) }
+
+                if (session.expiresAtMillis > 0L && !session.isSending) {
+                    val mm = (remainingExpireSec / 60L).toString().padStart(2, '0')
+                    val ss = (remainingExpireSec % 60L).toString().padStart(2, '0')
+                    val timerColor = when {
+                        remainingExpireSec == 0L -> NeonCrimson
+                        remainingExpireSec <= 15L -> NeonAmber
+                        else -> NeonEmerald
+                    }
+                    NeonStatusChip(
+                        label = if (remainingExpireSec > 0L) {
+                            "1-Min Code Window: $mm:$ss"
+                        } else {
+                            "Code Window Expired — Tap Resend"
+                        },
+                        color = timerColor
+                    )
+                }
 
                 if (session.isSending) {
                     CircularProgressIndicator(color = NeonEmerald, modifier = Modifier.align(Alignment.CenterHorizontally))
@@ -644,7 +682,7 @@ private fun OtpVerificationDialog(
                         modifier = Modifier.fillMaxWidth().testTag("otp_code_input")
                     )
                     Text(
-                        "OTP values are verified directly by Firebase Auth and never stored or logged.",
+                        "OTP values are verified directly by Firebase Auth within 60s and never stored or logged.",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -654,23 +692,36 @@ private fun OtpVerificationDialog(
         confirmButton = {
             if (session.verificationId != null) {
                 TextButton(
-                    enabled = otpCode.length == 6 && !session.isVerifying,
+                    enabled = otpCode.length == 6 && !session.isVerifying && remainingExpireSec > 0L,
                     onClick = { onSubmitOtp(otpCode) },
                     modifier = Modifier.testTag("otp_verify_submit")
                 ) {
                     Text(if (session.isVerifying) "Verifying..." else "Verify OTP", color = NeonEmerald)
                 }
             } else {
-                TextButton(enabled = !session.isSending, onClick = onResendOtp) {
-                    Text("Retry SMS", color = NeonCyan)
+                TextButton(
+                    enabled = !session.isSending && remainingResendSec == 0L,
+                    onClick = onResendOtp
+                ) {
+                    Text(
+                        text = if (remainingResendSec > 0L) "Retry (${remainingResendSec}s)" else "Retry SMS",
+                        color = NeonCyan
+                    )
                 }
             }
         },
         dismissButton = {
             Row {
                 if (session.verificationId != null) {
-                    TextButton(enabled = !session.isSending, onClick = onResendOtp) {
-                        Text("Resend", color = NeonAmber)
+                    TextButton(
+                        enabled = !session.isSending && remainingResendSec == 0L,
+                        onClick = onResendOtp,
+                        modifier = Modifier.testTag("otp_resend_button")
+                    ) {
+                        Text(
+                            text = if (remainingResendSec > 0L) "Resend (${remainingResendSec}s)" else "Resend Code",
+                            color = NeonAmber
+                        )
                     }
                 }
                 TextButton(onClick = onDismiss) { Text("Close") }

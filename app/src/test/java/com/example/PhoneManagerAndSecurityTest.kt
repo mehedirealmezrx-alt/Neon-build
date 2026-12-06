@@ -42,6 +42,7 @@ private class FakePhoneVerificationGateway(
 ) : PhoneVerificationGateway {
     private val lastRequestMs = mutableMapOf<String, Long>()
     private val resendCooldownMs = 60_000L
+    private val otpTtlMs = 60_000L
     var currentNowMillis: Long = 1_700_000_000_000L
 
     override fun canRequestOtp(normalizedE164: String, nowMillis: Long): Long {
@@ -56,7 +57,8 @@ private class FakePhoneVerificationGateway(
         lastRequestMs[normalizedE164] = currentNowMillis
         return OtpDispatchResult.CodeSent(
             verificationId = "ver_${normalizedE164.hashCode()}",
-            expiresAtMillis = currentNowMillis + 120_000L
+            expiresAtMillis = currentNowMillis + otpTtlMs,
+            resendAvailableAtMillis = currentNowMillis + resendCooldownMs
         )
     }
 

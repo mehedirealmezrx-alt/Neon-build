@@ -12,7 +12,7 @@ Production Android application built with Kotlin, Jetpack Compose, Material 3, F
 - **Unlimited Duplicate-Proof Phone Number Manager**:
   - E.164 normalization, 17+ country dial codes with flags, masked number display, cursor-based Firestore pagination (`limit(25)` + `startAfter`), and `AggregateSource.SERVER` count dashboard stats.
   - Deterministic hashed lock (`users/{uid}/phone_locks/{lockId}`) enforced inside atomic Firestore transactions to reject concurrent duplicate registrations (`"This phone number has already been added."`).
-  - Legitimate Firebase Phone Auth OTP workflow with 60s resend cooldown, OTP expiration, and one-time verification policy (metadata edits preserve `VERIFIED`; number changes reset status).
+  - Legitimate Firebase Phone Auth OTP workflow with a 60-second (1-minute) delivery/verification window, `ForceResendingToken` fast retry, live countdown timer, and one-time verification policy (metadata edits preserve `VERIFIED`; number changes reset status).
   - Hardened `firestore.rules` preventing any client from setting `VERIFIED` without a matching Firebase Auth `phone_number` token claim.
 - **Financial Tracker & Daily Email Reports**:
   - Separates recorded Cash Flow (Deposits, Withdrawals, Income, Expenses) from User-Entered Verified Profit/Loss.
@@ -38,8 +38,8 @@ Production Android application built with Kotlin, Jetpack Compose, Material 3, F
    firebase functions:secrets:set INBOUND_WEBHOOK_SECRET
    firebase deploy --only functions,firestore:rules
    ```
-   - `sendVaultEmail` / `receiveVaultEmailWebhook`: Send & permanently archive incoming/outgoing mail per Email ID in `users/{uid}/emails/{emailId}/messages`.
-   - `sendVaultSms` / `receiveVaultSmsWebhook`: Send & permanently archive incoming/outgoing SMS per Phone ID in `users/{uid}/phones/{phoneId}/messages` (with device Mail/SMS `ACTION_SENDTO` fallback and no restricted SMS permissions).
+   - `sendVaultEmail` / `receiveVaultEmailWebhook`: Send & permanently archive incoming/outgoing mail per Email ID in `users/{uid}/emails/{emailId}/messages` (with automatic recipient lookup when `To` is passed).
+   - `sendVaultSms` / `receiveVaultSmsWebhook`: Send & permanently archive incoming/outgoing SMS per Phone ID in `users/{uid}/phones/{phoneId}/messages` (supports standard `To`/`From`/`Body` gateway forwarding with automatic E.164 lookup for <1m inbox arrival, plus device SMS `ACTION_SENDTO` fallback and no restricted SMS permissions).
 
 ## Build & Test Instructions
 - **Run Firestore Rules Emulator Tests**:

@@ -16,7 +16,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 sealed interface OtpDispatchResult {
     data class CodeSent(
         val verificationId: String,
-        val expiresAtMillis: Long
+        val expiresAtMillis: Long,
+        val resendAvailableAtMillis: Long = expiresAtMillis
     ) : OtpDispatchResult
 
     data class AutoVerified(val verifiedPhoneNumber: String) : OtpDispatchResult
@@ -55,10 +56,11 @@ interface PhoneVerificationGateway {
 class FirebasePhoneVerificationGateway(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
     private val resendCooldownMs: Long = 60_000L,
-    private val otpTtlMs: Long = 120_000L
+    private val otpTtlMs: Long = 60_000L
 ) : PhoneVerificationGateway {
 
     private val lastRequestTimestampByNumber = mutableMapOf<String, Long>()
+    private val resendTokensByNumber = mutableMapOf<String, PhoneAuthProvider.ForceResendingToken>()
     private val hourlyAttemptsByUser = mutableListOf<Long>()
 
     override fun canRequestOtp(normalizedE164: String, nowMillis: Long): Long {
@@ -94,7 +96,7 @@ class FirebasePhoneVerificationGateway(
         return suspendCancellableCoroutine { cont ->
             val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
                 override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                    // Instant or auto-retrieval verification without manual OTP entry
+                    // Instant or auto-retrieval verification within the 60s window without manual OTP entry
                     val currentUser = auth.currentUser
                     if (currentUser == null) {
                         if (cont.isActive) cont.resume(OtpDispatchResult.Failed("Sign in with Google first."))
@@ -123,12 +125,20 @@ class FirebasePhoneVerificationGateway(
 
                 override fun onVerificationFailed(e: FirebaseException) {
                     Log.w(TAG, "Firebase Phone Auth failed: ${e.message}")
+                    val errorCode = (e as? FirebaseAuthException)?.errorCode
+                    if (errorCode != "ERROR_TOO_MANY_REQUESTS") {
+                        lastRequestTimestampByNumber.remove(normalizedE164)
+                    }
                     if (cont.isActive) {
-                        val msg = when {
-                            e is FirebaseAuthException && e.errorCode == "ERROR_OPERATION_NOT_ALLOWED" ->
+                        val msg = when (errorCode) {
+                            "ERROR_OPERATION_NOT_ALLOWED" ->
                                 "Enable Phone sign-in provider in Firebase Console Authentication settings to verify live SMS numbers."
-                            e is FirebaseAuthException && e.errorCode == "ERROR_TOO_MANY_REQUESTS" ->
+                            "ERROR_TOO_MANY_REQUESTS" ->
                                 "Too many SMS requests from this device. Please wait before retrying."
+                            "ERROR_INVALID_PHONE_NUMBER" ->
+                                "Enter a valid phone number in international E.164 format (e.g. +8801712345678)."
+                            "ERROR_MISSING_CLIENT_IDENTIFIER" ->
+                                "Add this app's SHA-1 & SHA-256 fingerprints in Firebase Console Project Settings for <1m SMS delivery."
                             else -> e.localizedMessage ?: "Unable to start SMS verification."
                         }
                         cont.resume(OtpDispatchResult.Failed(msg))
@@ -139,24 +149,30 @@ class FirebasePhoneVerificationGateway(
                     verificationId: String,
                     token: PhoneAuthProvider.ForceResendingToken
                 ) {
+                    resendTokensByNumber[normalizedE164] = token
+                    val sentAt = System.currentTimeMillis()
                     if (cont.isActive) {
                         cont.resume(
                             OtpDispatchResult.CodeSent(
                                 verificationId = verificationId,
-                                expiresAtMillis = System.currentTimeMillis() + otpTtlMs
+                                expiresAtMillis = sentAt + otpTtlMs,
+                                resendAvailableAtMillis = sentAt + resendCooldownMs
                             )
                         )
                     }
                 }
             }
 
-            val options = PhoneAuthOptions.newBuilder(auth)
+            val timeoutSeconds = (otpTtlMs / 1000L).coerceIn(30L, 120L)
+            val optionsBuilder = PhoneAuthOptions.newBuilder(auth)
                 .setPhoneNumber(normalizedE164)
-                .setTimeout(120L, TimeUnit.SECONDS)
+                .setTimeout(timeoutSeconds, TimeUnit.SECONDS)
                 .setActivity(activity)
                 .setCallbacks(callbacks)
-                .build()
-            PhoneAuthProvider.verifyPhoneNumber(options)
+            resendTokensByNumber[normalizedE164]?.let { token ->
+                optionsBuilder.setForceResendingToken(token)
+            }
+            PhoneAuthProvider.verifyPhoneNumber(optionsBuilder.build())
         }
     }
 

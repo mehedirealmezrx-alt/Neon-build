@@ -52,6 +52,7 @@ data class OtpSessionUiState(
     val phone: PhoneRecord,
     val verificationId: String? = null,
     val expiresAtMillis: Long = 0L,
+    val resendAvailableAtMillis: Long = 0L,
     val isSending: Boolean = false,
     val isVerifying: Boolean = false,
     val infoMessage: String? = null,
@@ -480,7 +481,7 @@ class VaultViewModel(
             _otpSession.value = OtpSessionUiState(
                 phone = phone,
                 isSending = true,
-                infoMessage = "Requesting Firebase SMS verification for ${phone.maskedNumber}..."
+                infoMessage = "Requesting 1-minute Firebase SMS code for ${phone.maskedNumber}..."
             )
             val res = repository.startPhoneOtpVerification(phone, activity)
             val dispatch = res.getOrNull()
@@ -490,8 +491,9 @@ class VaultViewModel(
                         phone = phone,
                         verificationId = dispatch.verificationId,
                         expiresAtMillis = dispatch.expiresAtMillis,
+                        resendAvailableAtMillis = dispatch.resendAvailableAtMillis,
                         isSending = false,
-                        infoMessage = "Enter the 6-digit SMS code sent by Firebase."
+                        infoMessage = "1-minute SMS code requested. Enter the 6-digit code sent to ${phone.maskedNumber}."
                     )
                     refreshPhones(reset = true)
                 }
@@ -503,6 +505,7 @@ class VaultViewModel(
                 is OtpDispatchResult.RateLimited -> {
                     _otpSession.value = OtpSessionUiState(
                         phone = phone,
+                        resendAvailableAtMillis = System.currentTimeMillis() + dispatch.waitSeconds * 1000L,
                         isSending = false,
                         errorMessage = "Please wait ${dispatch.waitSeconds}s before requesting another code."
                     )

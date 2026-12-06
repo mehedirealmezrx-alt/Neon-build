@@ -620,6 +620,7 @@ fun PhoneInboxScreen(
     var showCompose by remember { mutableStateOf(false) }
     var replyInitialPeer by remember { mutableStateOf("") }
     var showLogInbound by remember { mutableStateOf(false) }
+    var showGatewayGuide by remember { mutableStateOf(false) }
     var detailMessage by remember { mutableStateOf<PhoneMessage?>(null) }
     var deletingMessage by remember { mutableStateOf<PhoneMessage?>(null) }
 
@@ -697,31 +698,42 @@ fun PhoneInboxScreen(
                 animateBorder = false,
                 accentColors = listOf(NeonEmerald, NeonBlue)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "Lifetime Persistent Number Archive",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = NeonEmerald
-                        )
-                        Text(
-                            "Messages exchanged on this line stay archived in Cloud + AES-256 Backups without restricted SMS permissions.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    OutlinedButton(
-                        onClick = { showLogInbound = true },
-                        modifier = Modifier.testTag("log_received_phone_button")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Archive, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Save Received", color = NeonCyan)
+                        Text(
+                            "Live Sync (<1m Code Delivery)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = NeonEmerald,
+                            modifier = Modifier.weight(1f)
+                        )
+                        NeonStatusChip(label = "REALTIME", color = NeonCyan)
+                    }
+                    Text(
+                        "Messages and codes sent to ${phoneRecord.normalizedNumber} via Firebase Phone Auth or `receiveVaultSmsWebhook` appear here instantly and stay saved permanently.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { showLogInbound = true },
+                            modifier = Modifier.testTag("log_received_phone_button")
+                        ) {
+                            Icon(Icons.Default.Archive, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Save Received", color = NeonCyan)
+                        }
+                        OutlinedButton(
+                            onClick = { showGatewayGuide = true },
+                            modifier = Modifier.testTag("phone_gateway_setup_button")
+                        ) {
+                            Icon(Icons.Default.Sms, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Fast Routing", color = NeonEmerald)
+                        }
                     }
                 }
             }
@@ -786,6 +798,10 @@ fun PhoneInboxScreen(
                                             onToggleRead(phoneRecord.phoneId, msg.messageId, false)
                                         }
                                     },
+                                    onCopyCode = { code ->
+                                        clipboard.setText(AnnotatedString(code))
+                                        onCopied("Copied code $code")
+                                    },
                                     onToggleStar = { onToggleStar(phoneRecord.phoneId, msg.messageId, msg.starred) },
                                     onToggleRead = { onToggleRead(phoneRecord.phoneId, msg.messageId, msg.messageRead) }
                                 )
@@ -818,6 +834,46 @@ fun PhoneInboxScreen(
             onSave = { fromNum, body ->
                 showLogInbound = false
                 onLogReceived(phoneRecord.phoneId, phoneRecord.normalizedNumber, fromNum, body)
+            }
+        )
+    }
+
+    if (showGatewayGuide) {
+        AlertDialog(
+            onDismissRequest = { showGatewayGuide = false },
+            title = { Text("Fast <1m Code & SMS Routing") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Saved Line: ${phoneRecord.normalizedNumber}",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = NeonEmerald
+                    )
+                    Text(
+                        "1. Firebase OTP codes use a strict 60-second window with ForceResendingToken fast retry.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        "2. External SMS gateways (Twilio / Vonage / forwarding webhooks) can POST `To`, `From`, `Body` directly to `receiveVaultSmsWebhook` with your `INBOUND_WEBHOOK_SECRET` header.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                    Text(
+                        "3. Cloud Functions automatically look up ${phoneRecord.normalizedNumber} and push incoming messages straight to this inbox in under 1 second.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = NeonCyan
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(phoneRecord.normalizedNumber))
+                    onCopied("Copied ${phoneRecord.normalizedNumber}")
+                }) { Text("Copy Number", color = NeonCyan) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGatewayGuide = false }) { Text("Close") }
             }
         )
     }
@@ -885,6 +941,7 @@ fun PhoneInboxScreen(
 private fun PhoneMessageCard(
     msg: PhoneMessage,
     onOpen: () -> Unit,
+    onCopyCode: (String) -> Unit,
     onToggleStar: () -> Unit,
     onToggleRead: () -> Unit
 ) {
@@ -896,6 +953,15 @@ private fun PhoneMessageCard(
         MessageDeliveryStatus.FAILED -> NeonCrimson
     }
     val timeStr = SimpleDateFormat("MMM dd, HH:mm", Locale.US).format(Date(msg.sentAtMillis))
+    val isRecentArrival = msg.directionEnum == MessageDirection.INBOUND &&
+        (System.currentTimeMillis() - msg.sentAtMillis) in 0L..60_000L
+    val detectedCode = remember(msg.body, msg.direction) {
+        if (msg.directionEnum == MessageDirection.INBOUND) {
+            Regex("\\b(\\d{4,8})\\b").find(msg.body)?.groupValues?.getOrNull(1)
+        } else {
+            null
+        }
+    }
 
     RgbNeonBorderCard(
         modifier = Modifier.fillMaxWidth(),
@@ -911,6 +977,9 @@ private fun PhoneMessageCard(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 NeonStatusChip(label = msg.directionEnum.label, color = dirColor)
                 NeonStatusChip(label = msg.deliveryStatusEnum.label, color = statusColor)
+                if (isRecentArrival) {
+                    NeonStatusChip(label = "JUST NOW", color = NeonAmber)
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(timeStr, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
@@ -947,6 +1016,17 @@ private fun PhoneMessageCard(
             maxLines = 3,
             overflow = TextOverflow.Ellipsis
         )
+        if (detectedCode != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { onCopyCode(detectedCode) },
+                modifier = Modifier.testTag("copy_inbox_code_${msg.messageId}")
+            ) {
+                Icon(Icons.Default.ContentCopy, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Copy Code: $detectedCode", color = NeonEmerald)
+            }
+        }
     }
 }
 
