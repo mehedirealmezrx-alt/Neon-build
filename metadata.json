@@ -1,0 +1,6 @@
+{
+  "name": "NEON VAULT",
+  "description": "RGB Gaming Account, Phone, Email, Financial Tracker, and Encrypted Cloud Backup Manager",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

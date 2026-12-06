@@ -1,0 +1,216 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile, daily report preferences, and sequential reference counter.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "reportEmail": { "type": "string" },
+        "dailyReportEnabled": { "type": "boolean" },
+        "reportTimeHour": { "type": "integer" },
+        "reportTimeMinute": { "type": "integer" },
+        "autoBackupEnabled": { "type": "boolean" },
+        "nextReferenceSeq": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "dailyReportEnabled", "reportTimeHour", "reportTimeMinute", "autoBackupEnabled", "nextReferenceSeq", "createdAt", "updatedAt"]
+    },
+    "GamingAccount": {
+      "title": "GamingAccount",
+      "description": "Legitimate gaming account metadata stored in NEON VAULT.",
+      "type": "object",
+      "properties": {
+        "serialNumber": { "type": "string" },
+        "referenceNumber": { "type": "integer" },
+        "accountName": { "type": "string" },
+        "accountIdentifier": { "type": "string" },
+        "emailAddress": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "registrationDate": { "type": "string" },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "IDLE", "SUSPENDED", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["serialNumber", "referenceNumber", "accountName", "accountIdentifier", "status", "createdAt", "updatedAt"]
+    },
+    "EmailRecord": {
+      "title": "EmailRecord",
+      "description": "Personal email organizer entry.",
+      "type": "object",
+      "properties": {
+        "emailAddress": { "type": "string" },
+        "category": { "type": "string", "enum": ["PRIMARY", "GAMING", "FINANCE", "RECOVERY", "WORK", "OTHER"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "VERIFIED", "RESTRICTED", "ARCHIVED"] },
+        "registrationHistory": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["emailAddress", "category", "status", "createdAt", "updatedAt"]
+    },
+    "PhoneRecord": {
+      "title": "PhoneRecord",
+      "description": "Verified or tracked user-owned phone number record with E.164 normalization and strict verification status.",
+      "type": "object",
+      "properties": {
+        "phoneId": { "type": "string" },
+        "lockId": { "type": "string" },
+        "normalizedNumber": { "type": "string" },
+        "maskedNumber": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "category": { "type": "string", "enum": ["PERSONAL", "GAMING", "FINANCE", "RECOVERY", "BUSINESS", "OTHER"] },
+        "status": { "type": "string", "enum": ["UNVERIFIED", "PENDING", "VERIFIED", "FAILED", "REVOKED"] },
+        "verificationMethod": { "type": "string" },
+        "registrationHistory": { "type": "string" },
+        "notes": { "type": "string" },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["phoneId", "lockId", "normalizedNumber", "maskedNumber", "countryCode", "category", "status", "createdAt", "updatedAt"]
+    },
+    "PhoneLock": {
+      "title": "PhoneLock",
+      "description": "Deterministic hashed lock preventing concurrent duplicate phone number registrations per user.",
+      "type": "object",
+      "properties": {
+        "phoneId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["phoneId", "createdAt"]
+    },
+    "FinancialTransaction": {
+      "title": "FinancialTransaction",
+      "description": "Financial cash flow or verified profit/loss entry.",
+      "type": "object",
+      "properties": {
+        "transactionId": { "type": "string" },
+        "dateMillis": { "type": "integer" },
+        "type": { "type": "string", "enum": ["DEPOSIT", "WITHDRAWAL", "INCOME", "EXPENSE", "PROFIT_ENTRY", "LOSS_ENTRY"] },
+        "amount": { "type": "number" },
+        "description": { "type": "string" },
+        "associatedAccountId": { "type": "string" },
+        "associatedAccountName": { "type": "string" },
+        "verifiedProfit": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["transactionId", "dateMillis", "type", "amount", "description", "verifiedProfit", "createdAt", "updatedAt"]
+    },
+    "BackupRecord": {
+      "title": "BackupRecord",
+      "description": "Encrypted backup metadata and integrity checksum.",
+      "type": "object",
+      "properties": {
+        "backupId": { "type": "string" },
+        "version": { "type": "integer" },
+        "storagePath": { "type": "string" },
+        "checksumSha256": { "type": "string" },
+        "recordCount": { "type": "integer" },
+        "encryptedSizeBytes": { "type": "integer" },
+        "status": { "type": "string", "enum": ["COMPLETED", "RESTORED", "VERIFIED", "FAILED"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["backupId", "version", "storagePath", "checksumSha256", "recordCount", "encryptedSizeBytes", "status", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Security and verification audit trail entry.",
+      "type": "object",
+      "properties": {
+        "eventType": { "type": "string" },
+        "summary": { "type": "string" },
+        "severity": { "type": "string", "enum": ["INFO", "WARNING", "CRITICAL"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventType", "summary", "severity", "createdAt"]
+    },
+    "EmailMessage": {
+      "title": "EmailMessage",
+      "description": "Persistent inbound/outbound email message inside an email account inbox.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string" },
+        "emailAccountAddress": { "type": "string" },
+        "peerAddress": { "type": "string" },
+        "subject": { "type": "string" },
+        "body": { "type": "string" },
+        "direction": { "type": "string", "enum": ["INBOUND", "OUTBOUND"] },
+        "deliveryStatus": { "type": "string", "enum": ["SENT", "DELIVERED", "RECEIVED", "QUEUED_DEVICE", "FAILED"] },
+        "messageRead": { "type": "boolean" },
+        "starred": { "type": "boolean" },
+        "sentAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messageId", "emailAccountAddress", "peerAddress", "subject", "body", "direction", "deliveryStatus", "messageRead", "starred", "sentAtMillis", "createdAt", "updatedAt"]
+    },
+    "PhoneMessage": {
+      "title": "PhoneMessage",
+      "description": "Persistent inbound/outbound message inside a phone number inbox.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string" },
+        "ownerPhoneNumber": { "type": "string" },
+        "peerNumber": { "type": "string" },
+        "body": { "type": "string" },
+        "direction": { "type": "string", "enum": ["INBOUND", "OUTBOUND"] },
+        "deliveryStatus": { "type": "string", "enum": ["SENT", "DELIVERED", "RECEIVED", "QUEUED_DEVICE", "FAILED"] },
+        "messageRead": { "type": "boolean" },
+        "starred": { "type": "boolean" },
+        "sentAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messageId", "ownerPhoneNumber", "peerNumber", "body", "direction", "deliveryStatus", "messageRead", "starred", "sentAtMillis", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile, daily report config, and sequential counter."
+    },
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/GamingAccount" },
+      "description": "User's managed gaming accounts."
+    },
+    "/users/{userId}/emails/{emailId}": {
+      "schema": { "$ref": "#/entities/EmailRecord" },
+      "description": "User's organized email addresses."
+    },
+    "/users/{userId}/emails/{emailId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/EmailMessage" },
+      "description": "Dedicated persistent inbox messages for a specific email address."
+    },
+    "/users/{userId}/phones/{phoneId}": {
+      "schema": { "$ref": "#/entities/PhoneRecord" },
+      "description": "User's unique, verified/tracked phone numbers."
+    },
+    "/users/{userId}/phones/{phoneId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/PhoneMessage" },
+      "description": "Dedicated persistent inbox messages for a specific phone number."
+    },
+    "/users/{userId}/phone_locks/{lockId}": {
+      "schema": { "$ref": "#/entities/PhoneLock" },
+      "description": "Atomic per-user uniqueness locks keyed by deterministic hash."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/FinancialTransaction" },
+      "description": "User's financial deposits, withdrawals, income/expenses, and P&L entries."
+    },
+    "/users/{userId}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupRecord" },
+      "description": "User's encrypted backup metadata and version history."
+    },
+    "/users/{userId}/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Security center and phone verification audit trail."
+    }
+  }
+}

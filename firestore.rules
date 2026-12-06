@@ -1,0 +1,416 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Validation Helpers ---
+
+    function isValidUserProfile(data, userId) {
+      return data.uid is string && data.uid == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 150)) &&
+             (!('reportEmail' in data) || (data.reportEmail is string && data.reportEmail.size() <= 150)) &&
+             data.dailyReportEnabled is bool &&
+             data.reportTimeHour is int && data.reportTimeHour >= 0 && data.reportTimeHour <= 23 &&
+             data.reportTimeMinute is int && data.reportTimeMinute >= 0 && data.reportTimeMinute <= 59 &&
+             data.autoBackupEnabled is bool &&
+             data.nextReferenceSeq is int && data.nextReferenceSeq >= 1 && data.nextReferenceSeq <= 10000000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGamingAccount(data) {
+      return data.serialNumber is string && data.serialNumber.size() >= 3 && data.serialNumber.size() <= 40 &&
+             data.referenceNumber is int && data.referenceNumber >= 1 && data.referenceNumber <= 10000000 &&
+             data.accountName is string && data.accountName.size() >= 1 && data.accountName.size() <= 100 &&
+             data.accountIdentifier is string && data.accountIdentifier.size() >= 1 && data.accountIdentifier.size() <= 120 &&
+             (!('emailAddress' in data) || (data.emailAddress is string && data.emailAddress.size() <= 150)) &&
+             (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 30)) &&
+             (!('registrationDate' in data) || (data.registrationDate is string && data.registrationDate.size() <= 40)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             data.status in ['ACTIVE', 'IDLE', 'SUSPENDED', 'ARCHIVED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEmailRecord(data) {
+      return data.emailAddress is string && data.emailAddress.size() >= 3 && data.emailAddress.size() <= 150 &&
+             data.emailAddress.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+             data.category in ['PRIMARY', 'GAMING', 'FINANCE', 'RECOVERY', 'WORK', 'OTHER'] &&
+             data.status in ['ACTIVE', 'VERIFIED', 'RESTRICTED', 'ARCHIVED'] &&
+             (!('registrationHistory' in data) || (data.registrationHistory is string && data.registrationHistory.size() <= 500)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPhoneRecord(data, phoneId) {
+      return data.phoneId is string && data.phoneId == phoneId &&
+             data.lockId is string && data.lockId.size() >= 16 && data.lockId.size() <= 128 &&
+             data.lockId.matches('^[a-fA-F0-9_\\-]+$') &&
+             data.normalizedNumber is string && data.normalizedNumber.size() >= 8 && data.normalizedNumber.size() <= 16 &&
+             data.normalizedNumber.matches('^\\+[1-9][0-9]{6,14}$') &&
+             data.maskedNumber is string && data.maskedNumber.size() >= 4 && data.maskedNumber.size() <= 24 &&
+             data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 6 &&
+             data.category in ['PERSONAL', 'GAMING', 'FINANCE', 'RECOVERY', 'BUSINESS', 'OTHER'] &&
+             data.status in ['UNVERIFIED', 'PENDING', 'VERIFIED', 'FAILED', 'REVOKED'] &&
+             (!('verificationMethod' in data) || (data.verificationMethod is string && data.verificationMethod.size() <= 60)) &&
+             (!('registrationHistory' in data) || (data.registrationHistory is string && data.registrationHistory.size() <= 1000)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             (!('verifiedAt' in data) || isValidTimestamp(data.verifiedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isPhoneAuthVerified(data) {
+      return 'phone_number' in request.auth.token &&
+             request.auth.token.phone_number == data.normalizedNumber &&
+             data.verificationMethod == 'FIREBASE_PHONE_AUTH' &&
+             'verifiedAt' in data &&
+             isValidTimestamp(data.verifiedAt);
+    }
+
+    function isValidPhoneLock(data) {
+      return data.phoneId is string && isValidId(data.phoneId) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidTransaction(data, txId) {
+      return data.transactionId is string && data.transactionId == txId &&
+             data.dateMillis is int && data.dateMillis >= 0 &&
+             data.type in ['DEPOSIT', 'WITHDRAWAL', 'INCOME', 'EXPENSE', 'PROFIT_ENTRY', 'LOSS_ENTRY'] &&
+             (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 1000000000 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 200 &&
+             (!('associatedAccountId' in data) || (data.associatedAccountId is string && data.associatedAccountId.size() <= 128)) &&
+             (!('associatedAccountName' in data) || (data.associatedAccountName is string && data.associatedAccountName.size() <= 100)) &&
+             data.verifiedProfit is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBackupRecord(data, backupId) {
+      return data.backupId is string && data.backupId == backupId &&
+             data.version is int && data.version >= 1 &&
+             data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 300 &&
+             data.checksumSha256 is string && data.checksumSha256.size() == 64 &&
+             data.recordCount is int && data.recordCount >= 0 &&
+             data.encryptedSizeBytes is int && data.encryptedSizeBytes >= 0 &&
+             data.status in ['COMPLETED', 'RESTORED', 'VERIFIED', 'FAILED'] &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidAuditLog(data) {
+      return data.eventType is string && data.eventType.size() >= 2 && data.eventType.size() <= 60 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400 &&
+             data.severity in ['INFO', 'WARNING', 'CRITICAL'] &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidEmailMessage(data, messageId) {
+      return data.messageId is string && data.messageId == messageId &&
+             data.emailAccountAddress is string && data.emailAccountAddress.size() >= 3 && data.emailAccountAddress.size() <= 150 &&
+             data.peerAddress is string && data.peerAddress.size() >= 3 && data.peerAddress.size() <= 150 &&
+             data.peerAddress.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 20000 &&
+             data.direction in ['INBOUND', 'OUTBOUND'] &&
+             data.deliveryStatus in ['SENT', 'DELIVERED', 'RECEIVED', 'QUEUED_DEVICE', 'FAILED'] &&
+             data.messageRead is bool &&
+             data.starred is bool &&
+             data.sentAtMillis is int && data.sentAtMillis >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPhoneMessage(data, messageId) {
+      return data.messageId is string && data.messageId == messageId &&
+             data.ownerPhoneNumber is string && data.ownerPhoneNumber.size() >= 8 && data.ownerPhoneNumber.size() <= 16 &&
+             data.peerNumber is string && data.peerNumber.size() >= 4 && data.peerNumber.size() <= 24 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
+             data.direction in ['INBOUND', 'OUTBOUND'] &&
+             data.deliveryStatus in ['SENT', 'DELIVERED', 'RECEIVED', 'QUEUED_DEVICE', 'FAILED'] &&
+             data.messageRead is bool &&
+             data.starred is bool &&
+             data.sentAtMillis is int && data.sentAtMillis >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- User Profile ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['uid', 'displayName', 'dailyReportEnabled', 'reportTimeHour', 'reportTimeMinute', 'autoBackupEnabled', 'nextReferenceSeq', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'email', 'reportEmail', 'dailyReportEnabled', 'reportTimeHour', 'reportTimeMinute', 'autoBackupEnabled', 'nextReferenceSeq', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'reportEmail', 'dailyReportEnabled', 'reportTimeHour', 'reportTimeMinute', 'autoBackupEnabled', 'nextReferenceSeq', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // --- Gaming Accounts ---
+      match /accounts/{accountId} {
+        allow get: if isOwner(userId) && isValidId(accountId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(accountId) &&
+                         incoming().keys().hasAll(['serialNumber', 'referenceNumber', 'accountName', 'accountIdentifier', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['serialNumber', 'referenceNumber', 'accountName', 'accountIdentifier', 'emailAddress', 'phoneNumber', 'registrationDate', 'notes', 'status', 'createdAt', 'updatedAt']) &&
+                         isValidGamingAccount(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(accountId) &&
+                         isValidGamingAccount(incoming()) &&
+                         incoming().serialNumber == existing().serialNumber &&
+                         incoming().referenceNumber == existing().referenceNumber &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['accountName', 'accountIdentifier', 'emailAddress', 'phoneNumber', 'registrationDate', 'notes', 'status', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(accountId);
+      }
+
+      // --- Email Manager ---
+      match /emails/{emailId} {
+        allow get: if isOwner(userId) && isValidId(emailId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(emailId) &&
+                         incoming().keys().hasAll(['emailAddress', 'category', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['emailAddress', 'category', 'status', 'registrationHistory', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidEmailRecord(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(emailId) &&
+                         isValidEmailRecord(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['emailAddress', 'category', 'status', 'registrationHistory', 'notes', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(emailId);
+
+        // --- Dedicated Persistent Inbox per Email Address ---
+        match /messages/{messageId} {
+          allow get: if isOwner(userId) && isValidId(emailId) && isValidId(messageId);
+          allow list: if isOwner(userId) && isValidId(emailId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(emailId) &&
+                           isValidId(messageId) &&
+                           incoming().keys().hasAll(['messageId', 'emailAccountAddress', 'peerAddress', 'subject', 'body', 'direction', 'deliveryStatus', 'messageRead', 'starred', 'sentAtMillis', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['messageId', 'emailAccountAddress', 'peerAddress', 'subject', 'body', 'direction', 'deliveryStatus', 'messageRead', 'starred', 'sentAtMillis', 'createdAt', 'updatedAt']) &&
+                           isValidEmailMessage(incoming(), messageId);
+
+          allow update: if isOwner(userId) &&
+                           isValidId(emailId) &&
+                           isValidId(messageId) &&
+                           isValidEmailMessage(incoming(), messageId) &&
+                           incoming().messageId == existing().messageId &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['messageRead', 'starred', 'deliveryStatus', 'updatedAt']);
+
+          allow delete: if isOwner(userId) && isValidId(emailId) && isValidId(messageId);
+        }
+      }
+
+      // --- Phone Number Manager (Zero-Trust Verification Enforcement) ---
+      match /phones/{phoneId} {
+        allow get: if isOwner(userId) && isValidId(phoneId);
+        allow list: if isOwner(userId);
+
+        // Clients can NEVER create a VERIFIED record directly unless Firebase Auth ID token proves ownership of that exact number.
+        allow create: if isOwner(userId) &&
+                         isValidId(phoneId) &&
+                         incoming().keys().hasAll(['phoneId', 'lockId', 'normalizedNumber', 'maskedNumber', 'countryCode', 'category', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['phoneId', 'lockId', 'normalizedNumber', 'maskedNumber', 'countryCode', 'category', 'status', 'verificationMethod', 'registrationHistory', 'notes', 'verifiedAt', 'createdAt', 'updatedAt']) &&
+                         isValidPhoneRecord(incoming(), phoneId) &&
+                         (
+                           (incoming().status in ['UNVERIFIED', 'PENDING'] && !('verifiedAt' in incoming())) ||
+                           (incoming().status == 'VERIFIED' && isPhoneAuthVerified(incoming()))
+                         );
+
+        allow update: if isOwner(userId) &&
+                         isValidId(phoneId) &&
+                         isValidPhoneRecord(incoming(), phoneId) &&
+                         incoming().phoneId == existing().phoneId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Case 1: Already VERIFIED - preserve verification & number while editing metadata
+                           (
+                             existing().status == 'VERIFIED' &&
+                             incoming().normalizedNumber == existing().normalizedNumber &&
+                             incoming().lockId == existing().lockId &&
+                             incoming().status == 'VERIFIED' &&
+                             incoming().verifiedAt == existing().verifiedAt &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['category', 'notes', 'registrationHistory', 'updatedAt'])
+                           ) ||
+                           // Case 2: Already VERIFIED - number changed -> MUST reset verification status
+                           (
+                             existing().status == 'VERIFIED' &&
+                             incoming().normalizedNumber != existing().normalizedNumber &&
+                             incoming().status in ['UNVERIFIED', 'PENDING'] &&
+                             !('verifiedAt' in incoming()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['lockId', 'normalizedNumber', 'maskedNumber', 'countryCode', 'category', 'status', 'verificationMethod', 'registrationHistory', 'notes', 'verifiedAt', 'updatedAt'])
+                           ) ||
+                           // Case 3: Already VERIFIED - user revokes the number
+                           (
+                             existing().status == 'VERIFIED' &&
+                             incoming().normalizedNumber == existing().normalizedNumber &&
+                             incoming().status == 'REVOKED' &&
+                             incoming().verifiedAt == existing().verifiedAt &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'registrationHistory', 'updatedAt'])
+                           ) ||
+                           // Case 4: Not yet VERIFIED - non-verified status/metadata updates
+                           (
+                             existing().status != 'VERIFIED' &&
+                             incoming().status in ['UNVERIFIED', 'PENDING', 'FAILED', 'REVOKED'] &&
+                             !('verifiedAt' in incoming()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['lockId', 'normalizedNumber', 'maskedNumber', 'countryCode', 'category', 'status', 'verificationMethod', 'registrationHistory', 'notes', 'updatedAt'])
+                           ) ||
+                           // Case 5: Not yet VERIFIED - legitimate Firebase Phone Auth verification
+                           (
+                             existing().status != 'VERIFIED' &&
+                             incoming().normalizedNumber == existing().normalizedNumber &&
+                             incoming().status == 'VERIFIED' &&
+                             isPhoneAuthVerified(incoming()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedAt', 'verificationMethod', 'registrationHistory', 'updatedAt'])
+                           )
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(phoneId);
+
+        // --- Dedicated Persistent Inbox per Phone Number ---
+        match /messages/{messageId} {
+          allow get: if isOwner(userId) && isValidId(phoneId) && isValidId(messageId);
+          allow list: if isOwner(userId) && isValidId(phoneId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(phoneId) &&
+                           isValidId(messageId) &&
+                           incoming().keys().hasAll(['messageId', 'ownerPhoneNumber', 'peerNumber', 'body', 'direction', 'deliveryStatus', 'messageRead', 'starred', 'sentAtMillis', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['messageId', 'ownerPhoneNumber', 'peerNumber', 'body', 'direction', 'deliveryStatus', 'messageRead', 'starred', 'sentAtMillis', 'createdAt', 'updatedAt']) &&
+                           isValidPhoneMessage(incoming(), messageId);
+
+          allow update: if isOwner(userId) &&
+                           isValidId(phoneId) &&
+                           isValidId(messageId) &&
+                           isValidPhoneMessage(incoming(), messageId) &&
+                           incoming().messageId == existing().messageId &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['messageRead', 'starred', 'deliveryStatus', 'updatedAt']);
+
+          allow delete: if isOwner(userId) && isValidId(phoneId) && isValidId(messageId);
+        }
+      }
+
+      // --- Phone Duplicate Locks (Atomic per-user uniqueness) ---
+      match /phone_locks/{lockId} {
+        allow get: if isOwner(userId) && isValidId(lockId);
+        allow list: if false;
+
+        allow create: if isOwner(userId) &&
+                         isValidId(lockId) &&
+                         incoming().keys().hasAll(['phoneId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['phoneId', 'createdAt']) &&
+                         isValidPhoneLock(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(lockId);
+      }
+
+      // --- Financial Transactions ---
+      match /transactions/{transactionId} {
+        allow get: if isOwner(userId) && isValidId(transactionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(transactionId) &&
+                         incoming().keys().hasAll(['transactionId', 'dateMillis', 'type', 'amount', 'description', 'verifiedProfit', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['transactionId', 'dateMillis', 'type', 'amount', 'description', 'associatedAccountId', 'associatedAccountName', 'verifiedProfit', 'createdAt', 'updatedAt']) &&
+                         isValidTransaction(incoming(), transactionId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(transactionId) &&
+                         isValidTransaction(incoming(), transactionId) &&
+                         incoming().transactionId == existing().transactionId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['dateMillis', 'type', 'amount', 'description', 'associatedAccountId', 'associatedAccountName', 'verifiedProfit', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(transactionId);
+      }
+
+      // --- Cloud Backups ---
+      match /backups/{backupId} {
+        allow get: if isOwner(userId) && isValidId(backupId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(backupId) &&
+                         incoming().keys().hasAll(['backupId', 'version', 'storagePath', 'checksumSha256', 'recordCount', 'encryptedSizeBytes', 'status', 'createdAt']) &&
+                         incoming().keys().hasOnly(['backupId', 'version', 'storagePath', 'checksumSha256', 'recordCount', 'encryptedSizeBytes', 'status', 'notes', 'createdAt']) &&
+                         isValidBackupRecord(incoming(), backupId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(backupId) &&
+                         isValidBackupRecord(incoming(), backupId) &&
+                         incoming().backupId == existing().backupId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes']);
+
+        allow delete: if isOwner(userId) && isValidId(backupId);
+      }
+
+      // --- Security & Verification Audit Logs ---
+      match /audit_logs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         incoming().keys().hasAll(['eventType', 'summary', 'severity', 'createdAt']) &&
+                         incoming().keys().hasOnly(['eventType', 'summary', 'severity', 'createdAt']) &&
+                         isValidAuditLog(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+    }
+  }
+}
